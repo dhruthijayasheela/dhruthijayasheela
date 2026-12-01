@@ -1,0 +1,111 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function getUserRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    // Users: strict owner-only access to prevent PII exposure and role spoofing
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(userId)
+        && request.resource.data.role in ['farmer', 'buyer']
+        && request.resource.data.keys().hasAll(['name', 'email', 'role', 'createdAt']);
+      allow update: if isOwner(userId)
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.createdAt == resource.data.createdAt;
+    }
+
+    // Products: public browse, farmer owner-only writes
+    match /products/{productId} {
+      allow read: if true;
+      allow create: if isSignedIn() && isValidId(productId)
+        && getUserRole() == 'farmer'
+        && request.resource.data.farmerId == request.auth.uid
+        && request.resource.data.quantity > 0
+        && request.resource.data.expectedPrice > 0;
+      allow update: if isSignedIn() && isValidId(productId)
+        && resource.data.farmerId == request.auth.uid
+        && request.resource.data.farmerId == resource.data.farmerId;
+      allow delete: if isSignedIn() && isValidId(productId)
+        && resource.data.farmerId == request.auth.uid;
+    }
+
+    // Bids: buyers create Pending bids; listing owner accepts/rejects; bidder cancels
+    match /bids/{bidId} {
+      allow get, list: if isSignedIn()
+        && (resource.data.farmerId == request.auth.uid || resource.data.buyerId == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(bidId)
+        && getUserRole() == 'buyer'
+        && request.resource.data.buyerId == request.auth.uid
+        && request.resource.data.status == 'Pending'
+        && exists(/databases/$(database)/documents/products/$(request.resource.data.productId));
+      allow update: if isSignedIn() && isValidId(bidId)
+        && resource.data.status == 'Pending'
+        && (
+          (resource.data.farmerId == request.auth.uid
+            && request.resource.data.status in ['Accepted', 'Rejected']
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']))
+          ||
+          (resource.data.buyerId == request.auth.uid
+            && request.resource.data.status == 'Cancelled'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+    }
+
+    // Orders, Rewards, Wallets: server/Admin SDK controlled; read-only for document owner
+    match /orders/{orderId} {
+      allow get, list: if isSignedIn()
+        && (resource.data.farmerId == request.auth.uid || resource.data.buyerId == request.auth.uid);
+    }
+
+    match /rewards/{userId} {
+      allow get: if isOwner(userId);
+    }
+
+    match /rewardTransactions/{txId} {
+      allow get, list: if isSignedIn() && resource.data.userId == request.auth.uid;
+    }
+
+    match /wallets/{userId} {
+      allow get: if isOwner(userId);
+    }
+
+    match /walletTransactions/{txId} {
+      allow get, list: if isSignedIn() && resource.data.userId == request.auth.uid;
+    }
+
+    match /equipment/{equipmentId} {
+      allow read: if true;
+    }
+
+    match /notifications/{notifId} {
+      allow get, list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow update: if isSignedIn()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+    }
+
+    match /chatHistory/{msgId} {
+      allow get, list, delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
+    }
+  }
+}

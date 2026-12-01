@@ -1,0 +1,6 @@
+{
+  "name": "AgriDirect",
+  "description": "AgriDirect – AI-Powered Agricultural Marketplace connecting farmers and buyers with live bidding, Gemini multilingual farming guidance, market intelligence, rewards, equipment store, and digital wallet.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
